@@ -1,5 +1,5 @@
 Name:           archtoys
-Version:        1.3.4
+Version:        1.3.5
 Release:        1%{?dist}
 Summary:        PowerToys-style tools for Linux: color picker, text extractor, screen ruler
 
