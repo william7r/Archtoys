@@ -187,9 +187,7 @@ pub fn capture_workspace() -> Result<crate::freeze::Screenshot, String> {
     let options: HashMap<&str, Value> = HashMap::from([
         ("include-cursor", Value::from(false)),
         ("native-resolution", Value::from(true)),
-        // the frozen screen's own windows are already covering the monitors: leave them out,
-        // or this captures them (black, until they have their picture) instead of the desktop
-        ("hide-caller-windows", Value::from(true)),
+        ("hide-caller-windows", Value::from(false)),
     ]);
     let reply: Result<HashMap<String, OwnedValue>, zbus::Error> =
         proxy.call("CaptureWorkspace", &(options, Fd::from(std::os::fd::AsFd::as_fd(&writer))));
@@ -235,7 +233,9 @@ pub(crate) fn capture_screen(name: &str) -> Result<crate::freeze::Screenshot, St
     let options: HashMap<&str, Value> = HashMap::from([
         ("include-cursor", Value::from(false)),
         ("native-resolution", Value::from(true)),
-        ("hide-caller-windows", Value::from(false)),
+        // the frozen screen's own windows are already covering the monitors: leave them out,
+        // or this captures them (black, until they have their picture) instead of the desktop
+        ("hide-caller-windows", Value::from(true)),
     ]);
     let reply: Result<HashMap<String, OwnedValue>, zbus::Error> =
         proxy.call("CaptureScreen", &(name, options, Fd::from(std::os::fd::AsFd::as_fd(&writer))));
