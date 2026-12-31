@@ -144,7 +144,7 @@ struct TextCapture {
     screenshot: bool,
 }
 
-/// RGBA pixels, where they start (in screenshot pixels).
+/// RGBA pixels, and where they start in the screenshot.
 struct Crop {
     rgba: Vec<u8>,
     w: u32,

@@ -60,11 +60,14 @@ fn fit(rects: &[Rect], img_w: u32, img_h: u32) -> Option<Fit> {
 }
 
 /// One monitor: its window, its place, layout units per logical pixel of the
-/// window, how many screenshot pixels one of its screen pixels is (`step`; not a whole number
-/// when the monitors have different scales), and where its part of the screenshot starts.
+/// window, its window scale, how many screenshot pixels one of its screen pixels is (`step`;
+/// not a whole number when the monitors have different scales), and where its part of the
+/// screenshot starts.
 pub(crate) struct Screen {
     pub(crate) rect: Rect,
     pub(crate) unit: f32,
+    /// the window's scale factor (1.0 at 100 %, 1.25 at 125 %)
+    pub(crate) scale: f32,
     pub(crate) step: f32,
     /// this monitor's top-left in the shared screenshot, in screenshot pixels
     pub(crate) clip: (i32, i32),
@@ -73,6 +76,8 @@ pub(crate) struct Screen {
 pub(crate) struct Layout {
     fit: Fit,
     pub(crate) screens: Vec<Screen>,
+    /// the highest window scale: a monitor below it has more screenshot pixels than its screen
+    pub(crate) top_scale: f32,
 }
 
 impl Layout {
@@ -84,6 +89,7 @@ impl Layout {
             .map(|((&rect, &unit), &scale)| Screen {
                 rect,
                 unit,
+                scale,
                 // step is a ratio, not a count: a monitor at 1.0 beside one at 1.225 has 1.225
                 // screenshot pixels per screen pixel. Rounding it to 1 made every size measured
                 // on it 22.5 % too big.
@@ -91,7 +97,8 @@ impl Layout {
                 clip: (((rect.x - fit.x) * fit.sx).round() as i32, ((rect.y - fit.y) * fit.sy).round() as i32),
             })
             .collect();
-        Self { fit, screens }
+        let top_scale = scales.iter().copied().fold(0.0f32, f32::max);
+        Self { fit, screens, top_scale }
     }
 
     /// A point in monitor `i`'s window (logical pixels) → screenshot pixel.
@@ -484,7 +491,8 @@ impl Session {
     /// the screen there (the monitor's scale is below the highest one) and KWin can give one.
     /// None: the shared screenshot is used (exact when the scales are equal).
     fn own_screenshot(&self, layout: &Layout, i: usize, window: &FreezePickerWindow) -> Option<Native> {
-        if !crate::kwin::kde_wayland() || layout.screens.get(i)?.step <= 1.001 {
+        let screen = layout.screens.get(i)?;
+        if !crate::kwin::kde_wayland() || screen.scale >= layout.top_scale {
             return None;
         }
         let name = window.window().with_winit_window(|win| win.current_monitor()).flatten().and_then(|m| m.name())?;
@@ -747,7 +755,6 @@ impl Session {
             let scan_only = self.toy.reads_codes().is_some_and(|(_, _, fades)| !fades);
             let layout = Layout::new(fit, &rects, &units, &scales);
             let mut native: Vec<Option<Native>> = Vec::with_capacity(rects.len());
-            let mut own = 0usize;
             for (i, ((window, _), rect)) in self.windows.borrow().iter().zip(&rects).enumerate() {
                 window.set_qr_scan(scan_only);
                 // A monitor below the highest scale has more screenshot pixels than screen
@@ -756,7 +763,6 @@ impl Session {
                 // instead, pixel for pixel.
                 match self.own_screenshot(&layout, i, window) {
                     Some(n) => {
-                        own += 1;
                         let s = &n.shot;
                         let buffer = SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(&s.rgba, s.width, s.height);
                         window.set_screenshot_image(slint::Image::from_rgba8(buffer));
@@ -779,7 +785,7 @@ impl Session {
             *self.native.borrow_mut() = native;
             *self.layout.borrow_mut() = Some(layout);
             eprintln!(
-                "freeze picker: ready after {} ms on {} monitor(s) {rects:?}, screenshot {}x{}, {own} with their own screenshot",
+                "freeze picker: ready after {} ms on {} monitor(s) {rects:?}, screenshot {}x{}",
                 (attempt + 1) * 15,
                 rects.len(),
                 self.shot.width,
@@ -935,6 +941,22 @@ mod tests {
         let layout = Layout::new(f, &rects, &[1.0, 1.5], &[1.0, 1.5]);
         assert_eq!(layout.pixel(1, 100.0, 100.0, 5760, 2160), (1920 + 150, 150));
         assert_eq!(layout.screens[1].step, 1.0);
+    }
+
+    #[test]
+    fn monitors_below_the_top_scale_get_their_own_screenshot() {
+        // whatever the fractional scale is: the monitor below the top scale has more screenshot
+        // pixels per screen pixel, the top one exactly one
+        for top in [1.25f32, 1.5, 1.75] {
+            let rects = [r(0.0, 0.0, 1000.0, 800.0), r(1000.0, 0.0, 1920.0, 1080.0)];
+            let f = fit(&rects, (2920.0 * top).round() as u32, (1080.0 * top).round() as u32).unwrap();
+            let layout = Layout::new(f, &rects, &[1.0, 1.0], &[top, 1.0]);
+            assert_eq!(layout.top_scale, top);
+            assert!(layout.screens[0].scale >= layout.top_scale);
+            assert!(layout.screens[1].scale < layout.top_scale);
+            assert!((layout.screens[1].step - top).abs() < 0.01);
+            assert_eq!(layout.pixels(1), (1920, 1080));
+        }
     }
 
     #[test]
